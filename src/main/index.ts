@@ -24,7 +24,7 @@ import {
 import { readSshConfig } from './ssh-config'
 import { bindConfigWindow } from './config-home'
 import { encryptionAvailable } from './secrets'
-import { bindSessionEvents, connectHost, connectionStatuses, disconnectAll, disconnectHost, listRemote, readRemote, writeRemote } from './sftp'
+import { bindSessionEvents, connectHost, connectionStatuses, disconnectAll, disconnectHost, listRemote, readRemote, statRemote, writeRemote } from './sftp'
 import { checkForUpdates, startAutoUpdate } from './updater'
 
 let mainWindow: BrowserWindow | null = null
@@ -199,6 +199,7 @@ function registerIpc(): void {
   ipcMain.handle('host:list', (_event, id: string, directory: string) => wrap(() => listRemote(id, directory)))
 
   ipcMain.handle('file:read', (_event, hostId: string, path: string) => wrap(() => readRemote(hostId, path)))
+  ipcMain.handle('file:stat', (_event, hostId: string, path: string) => wrap(() => statRemote(hostId, path)))
   ipcMain.handle('file:write', (_event, hostId: string, path: string, text: string, baseline: unknown) =>
     wrap(() => {
       const row = baseline && typeof baseline === 'object' ? (baseline as { size?: unknown; mtime?: unknown }) : {}

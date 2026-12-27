@@ -345,6 +345,17 @@ function decodeText(buf: Buffer): string {
   }
 }
 
+export async function statRemote(hostId: string, remotePath: string): Promise<FileBaseline & { writable: boolean }> {
+  const session = sessions.get(hostId)
+  if (!session) throw new Error('The host is not connected.')
+  return enqueue(session, async () => {
+    const stats = await call<Stats>((done) => session.sftp.stat(remotePath, done))
+    if (stats.isDirectory()) throw new Error('That path is a directory')
+    const meta = stampOf(stats)
+    return { size: meta.size, mtime: meta.mtime, writable: ownerCanWrite(meta.mode) }
+  })
+}
+
 export async function readRemote(hostId: string, remotePath: string): Promise<FileContent> {
   const session = await ensure(hostId)
   return enqueue(session, async () => {

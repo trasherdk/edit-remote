@@ -62,6 +62,9 @@
     <path d="M16 4v16" />
     <path d="m5 9 3 3-3 3" />
     <path d="m19 9-3 3 3 3" />
+  {:else if name === 'reload'}
+    <path d="M21 12a9 9 0 1 1-2.6-6.3" />
+    <path d="M21 3v6h-6" />
   {:else if name === 'save'}
     <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
     <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />

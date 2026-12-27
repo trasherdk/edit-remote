@@ -94,6 +94,7 @@ export type MenuCommand =
   | 'project:open'
   | 'file:save'
   | 'file:save-all'
+  | 'file:reload'
   | 'file:compare'
   | 'file:close'
   | 'file:close-all'
@@ -161,6 +162,7 @@ export type EditRemoteApi = {
   }
   file: {
     read: (hostId: string, path: string) => Promise<FileContent>
+    stat: (hostId: string, path: string) => Promise<FileBaseline & { writable: boolean }>
     write: (hostId: string, path: string, text: string, baseline: FileBaseline) => Promise<FileStamp>
     remember: (hostId: string, path: string) => Promise<Project>
     forget: (hostId: string, path: string) => Promise<Project>

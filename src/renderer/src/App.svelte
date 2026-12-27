@@ -19,6 +19,8 @@
     lineEnding: LineEnding
     size: number | null
     mtime: number | null
+    remoteChanged: boolean
+    askedStamp: { size: number | null; mtime: number | null } | null
   }
 
   type OpenCompare = {
@@ -40,6 +42,8 @@
   let banner = $state('')
   let busy = $state(false)
   let saving = false
+  let checking = false
+  let reloading = false
   let tabs = $state<Tab[]>([])
   let compares = $state<OpenCompare[]>([])
   let activeKey = $state<string | null>(null)
@@ -204,6 +208,11 @@
         if (!event.repeat) toggleRecentTab()
         return
       }
+      if (event.key === 'F5' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault()
+        if (!event.repeat) void reloadAll()
+        return
+      }
       const digit = /^Digit([1-9])$/.exec(event.code)
       if (digit && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
         event.preventDefault()
@@ -212,8 +221,12 @@
     }
     window.addEventListener('keydown', onKey, true)
     const stopMenu = window.api.onMenu((command) => runMenu(command))
+    const checkTimer = setInterval(() => {
+      void checkRemoteChanges()
+    }, REMOTE_CHECK_MS)
     return () => {
       stopStartupRetry()
+      clearInterval(checkTimer)
       stop()
       stopMenu()
       window.removeEventListener('keydown', onKey, true)
@@ -297,6 +310,7 @@
   }
 
   const STARTUP_RETRY_MS = 5000
+  const REMOTE_CHECK_MS = 5000
   let pendingOpen: RememberedFile[] = []
   let startupOrder: RememberedFile[] = []
   let startupActive: RememberedFile | null = null
@@ -363,7 +377,9 @@
             writable: loaded.writable,
             lineEnding: loaded.lineEnding,
             size: loaded.size,
-            mtime: loaded.mtime
+            mtime: loaded.mtime,
+            remoteChanged: false,
+            askedStamp: null
           }
         ]
         orderTabs(startupOrder)
@@ -783,7 +799,9 @@
           writable: loaded.writable,
           lineEnding: loaded.lineEnding,
           size: loaded.size,
-          mtime: loaded.mtime
+          mtime: loaded.mtime,
+          remoteChanged: false,
+          askedStamp: null
         }]
         setFileError(hostId, path, null)
       }
@@ -879,7 +897,9 @@
       const saved = await window.api.file.write(tab.hostId, tab.path, tab.text, { size: tab.size, mtime: tab.mtime })
       const key = tabKey(tab.hostId, tab.path)
       tabs = tabs.map((item) =>
-        tabKey(item.hostId, item.path) === key ? { ...item, dirty: false, size: saved.size, mtime: saved.mtime } : item
+        tabKey(item.hostId, item.path) === key
+          ? { ...item, dirty: false, size: saved.size, mtime: saved.mtime, remoteChanged: false, askedStamp: null }
+          : item
       )
       setFileError(tab.hostId, tab.path, null)
       return saved.inPlace
@@ -904,6 +924,154 @@
     } finally {
       saving = false
       busy = false
+    }
+  }
+
+  function stampChanged(tab: Tab, stamp: { size: number | null; mtime: number | null }): boolean {
+    const sizeChanged = tab.size !== null && stamp.size !== null && tab.size !== stamp.size
+    const mtimeChanged = tab.mtime !== null && stamp.mtime !== null && tab.mtime !== stamp.mtime
+    return sizeChanged || mtimeChanged
+  }
+
+  function applyLoaded(hostId: string, path: string, loaded: { text: string; writable: boolean; lineEnding: LineEnding; size: number | null; mtime: number | null }): void {
+    const key = tabKey(hostId, path)
+    tabs = tabs.map((tab) =>
+      tabKey(tab.hostId, tab.path) === key
+        ? {
+            ...tab,
+            text: loaded.text,
+            dirty: false,
+            writable: loaded.writable,
+            lineEnding: loaded.lineEnding,
+            size: loaded.size,
+            mtime: loaded.mtime,
+            remoteChanged: false,
+            askedStamp: null
+          }
+        : tab
+    )
+    setFileError(hostId, path, null)
+  }
+
+  function alreadyAsked(tab: Tab, stamp: { size: number | null; mtime: number | null }): boolean {
+    return tab.askedStamp !== null && tab.askedStamp.size === stamp.size && tab.askedStamp.mtime === stamp.mtime
+  }
+
+  function markRemoteChanged(hostId: string, path: string, stamp: { size: number | null; mtime: number | null }): void {
+    tabs = tabs.map((tab) =>
+      tab.hostId === hostId && tab.path === path ? { ...tab, remoteChanged: true, askedStamp: stamp } : tab
+    )
+  }
+
+  async function reloadTab(tab: Tab, discardDirty = false): Promise<boolean> {
+    const loaded = await window.api.file.read(tab.hostId, tab.path)
+    setHostStatus(tab.hostId, 'connected')
+    const current = tabs.find((item) => item.hostId === tab.hostId && item.path === tab.path)
+    if (!current) return false
+    if (current.dirty && !discardDirty) return false
+    applyLoaded(tab.hostId, tab.path, loaded)
+    return true
+  }
+
+  async function promptDirtyReload(tab: Tab, stamp: { size: number | null; mtime: number | null }): Promise<boolean> {
+    const host = hosts.find((item) => item.id === tab.hostId)
+    const label = host ? identity(host, tab.path) : tab.path
+    markRemoteChanged(tab.hostId, tab.path, stamp)
+    if (!confirm(`${label} changed on the server. Discard unsaved edits and reload it?`)) return false
+    const current = tabs.find((item) => item.hostId === tab.hostId && item.path === tab.path)
+    if (!current) return false
+    return reloadTab(current, true)
+  }
+
+  async function reloadAll(): Promise<void> {
+    if (reloading || saving || tabs.length === 0) return
+    const dirty = tabs.filter((tab) => tab.dirty)
+    if (dirty.length > 0 && !confirm('Discard unsaved edits and reload every open file from the host?')) return
+    reloading = true
+    busy = true
+    banner = ''
+    const problems: string[] = []
+    let loadedCount = 0
+    try {
+      const open = tabs.map((tab) => ({ hostId: tab.hostId, path: tab.path }))
+      for (const file of open) {
+        const current = tabs.find((tab) => tab.hostId === file.hostId && tab.path === file.path)
+        if (!current) continue
+        try {
+          const loaded = await window.api.file.read(file.hostId, file.path)
+          setHostStatus(file.hostId, 'connected')
+          if (!tabs.some((tab) => tab.hostId === file.hostId && tab.path === file.path)) continue
+          applyLoaded(file.hostId, file.path, loaded)
+          loadedCount += 1
+        } catch (err) {
+          const text = message(err)
+          setFileError(file.hostId, file.path, text)
+          problems.push(`${fileName(file.path)}: ${text}`)
+        }
+      }
+      saveNote = loadedCount === 1 ? 'Reloaded 1 file' : loadedCount > 1 ? `Reloaded ${loadedCount} files` : ''
+      if (problems.length) banner = problems.join('\n')
+    } finally {
+      reloading = false
+      busy = false
+    }
+  }
+
+  async function checkRemoteChanges(): Promise<void> {
+    if (checking || reloading || saving || busy || tabs.length === 0) return
+    if (browse || hostDialog || settingsOpen) return
+    checking = true
+    let reloaded = 0
+    try {
+      const open = tabs.map((tab) => ({ hostId: tab.hostId, path: tab.path }))
+      for (const file of open) {
+        if (statusOf(file.hostId) !== 'connected') continue
+        const current = tabs.find((tab) => tab.hostId === file.hostId && tab.path === file.path)
+        if (!current) continue
+        try {
+          const stamp = await window.api.file.stat(file.hostId, file.path)
+          const latest = tabs.find((tab) => tab.hostId === file.hostId && tab.path === file.path)
+          if (!latest) continue
+          if (!stampChanged(latest, stamp)) {
+            if (latest.remoteChanged) {
+              tabs = tabs.map((tab) =>
+                tab.hostId === file.hostId && tab.path === file.path
+                  ? { ...tab, remoteChanged: false, askedStamp: null }
+                  : tab
+              )
+            }
+            continue
+          }
+          if (latest.dirty) {
+            if (alreadyAsked(latest, stamp)) continue
+            try {
+              if (await promptDirtyReload(latest, stamp)) reloaded += 1
+            } catch (err) {
+              setFileError(file.hostId, file.path, message(err))
+              banner = message(err)
+            }
+            continue
+          }
+          if (await reloadTab(latest)) reloaded += 1
+          else {
+            const again = tabs.find((tab) => tab.hostId === file.hostId && tab.path === file.path)
+            if (again?.dirty && !alreadyAsked(again, stamp)) {
+              try {
+                if (await promptDirtyReload(again, stamp)) reloaded += 1
+              } catch (err) {
+                setFileError(file.hostId, file.path, message(err))
+                banner = message(err)
+              }
+            }
+          }
+        } catch {
+          // A background check stays quiet. The next save or reload reports a missing file.
+        }
+      }
+      if (reloaded === 1) saveNote = 'Reloaded 1 file'
+      else if (reloaded > 1) saveNote = `Reloaded ${reloaded} files`
+    } finally {
+      checking = false
     }
   }
 
@@ -1011,6 +1179,7 @@
     else if (command === 'project:open') void openProject()
     else if (command === 'file:save') void saveActive()
     else if (command === 'file:save-all') void saveAll()
+    else if (command === 'file:reload') void reloadAll()
     else if (command === 'file:compare') openCompare()
     else if (command === 'file:close') closeActiveTab()
     else if (command === 'file:close-all') closeAllTabs()
@@ -1076,6 +1245,12 @@
         icon="save-all"
         disabled={!tabs.some((tab) => tab.dirty && tab.writable !== false) || busy}
         onclick={() => void saveAll()}
+      />
+      <ToolButton
+        label="Reload all open files (F5)"
+        icon="reload"
+        disabled={tabs.length === 0 || busy}
+        onclick={() => void reloadAll()}
       />
     </div>
     <div class="tool-group">
@@ -1213,6 +1388,9 @@
             {#if tab.dirty}
               <span class="size-2.5 shrink-0 rounded-full bg-warn" title="Unsaved changes" aria-label="Unsaved changes"></span>
             {/if}
+            {#if tab.remoteChanged}
+              <span class="size-2.5 shrink-0 rounded-full bg-accent" title="Changed on the server" aria-label="Changed on the server"></span>
+            {/if}
             <button
               class="text-slate-400 hover:text-white"
               data-close-tab
@@ -1333,6 +1511,9 @@
         <span class="flex shrink-0 items-center gap-3">
           {#if statusTab?.writable === false}
             <span>read-only</span>
+          {/if}
+          {#if statusTab?.remoteChanged}
+            <span>changed on server</span>
           {/if}
           {#if statusTab}
             <span>UTF-8</span>

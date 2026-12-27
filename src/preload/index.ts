@@ -53,6 +53,7 @@ const api: EditRemoteApi = {
   },
   file: {
     read: (hostId, path) => call('file:read', hostId, path),
+    stat: (hostId, path) => call('file:stat', hostId, path),
     write: (hostId, path, text, baseline) => call('file:write', hostId, path, text, baseline),
     remember: (hostId, path) => call<Project>('file:remember', hostId, path),
     forget: (hostId, path) => call<Project>('file:forget', hostId, path)
