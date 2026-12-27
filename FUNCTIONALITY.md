@@ -18,10 +18,14 @@ Compare, from the editor toolbar or the Project menu, opens one tab for two open
 
 One icon row spans the window. Host, project, save, and compare icons are on the left. Settings is on the right. Icons that belong together sit on their own panel. The same commands are in the Project and Host menus.
 
-- Project: New project (Ctrl+N), Open project (Ctrl+O), Save (Ctrl+S), Save all (Ctrl+Shift+S), Compare, Close tab (Ctrl+W), Close all tabs.
+- Project: New project (Ctrl+N), Open project (Ctrl+O), Save (Ctrl+S), Save all (Ctrl+Shift+S), Reload all open files (F5), Compare, Close tab (Ctrl+W), Close all tabs.
 - Host: Add, Edit, Duplicate, Remove, Connect, Disconnect, Open file, Remove file.
 
 On the Hosts tab, host actions follow a selected host row. With no row selected they are off, even if a file tab is open. On the Files tab, selecting a file selects its host. Close all tabs asks once when any buffer is dirty, then unloads every tab and leaves the files in the tree.
+
+**Reload all open files** downloads every open tab again from its host. A dirty buffer asks first, and a yes discards those edits. The editor text is replaced without adding an undo step. A file that fails to reload stays as it was, and the tab shows the error.
+
+Every few seconds, while a host is connected, each open file on that host is checked with `STAT`. The check does not open a session. If the size or modification time differs from the values taken after the last read or save, a clean buffer is downloaded again. A dirty buffer asks whether to discard the unsaved edits and reload. A no leaves the buffer as it is, marks the tab as changed on the server, and does not ask again until that file changes again. Save still asks before overwriting.
 
 **Save** writes the active buffer back to the same path. Save all writes every dirty buffer. Before writing, the save compares the remote size and modification time from `STAT` with the values taken after the file was read. `STAT` carries the same size and time as `ls -l`. If either differs, it asks before overwriting and shows only the value that changed. The bytes go to a temporary name in the same directory, then replace the target with the OpenSSH rename when the server allows it. Otherwise the save overwrites in place, says so in the status bar, and the buffer stays dirty if that write fails. The mode captured at load is applied again when the server accepts it. A failed save leaves the buffer dirty. The tab and the tree row show the error.
 
@@ -33,7 +37,6 @@ The app does not look for git, OpenSSH, or an openssl program. Startup checks `s
 
 ## Next
 
-- **Reload** from the host, with a confirm when the buffer is dirty.
 - **Transfer progress and cancel** for a slow load or save.
 - **Dirty text across a restart.** A crash cache in the settings folder, not in the project file. Opening the project still does not download every remembered file. A cached dirty buffer reloads from the cache and stays dirty.
 - Word wrap and visible whitespace.
