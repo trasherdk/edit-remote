@@ -11,7 +11,7 @@
     "type": "git",
     "url": "https://github.com/trasherdk/edit-remote.git"
   },
-  "packageManager": "pnpm@12.4.2",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "postinstall": "node ./node_modules/electron/install.js && electron-builder install-app-deps",
     "dev": "electron-vite dev",
@@ -27,7 +27,7 @@
     "typecheck": "pnpm run typecheck:node && svelte-check --tsconfig ./tsconfig.web.json"
   },
   "dependencies": {
-    "ssh2": "^1.17.0"
+    "ssh2": "^2.0.0"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
